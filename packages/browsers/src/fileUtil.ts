@@ -8,6 +8,7 @@ import type {ChildProcessByStdio} from 'node:child_process';
 import {spawnSync, spawn} from 'node:child_process';
 import {createReadStream} from 'node:fs';
 import {mkdir, readdir} from 'node:fs/promises';
+import os from 'node:os';
 import * as path from 'node:path';
 import type {Readable, Transform, Writable} from 'node:stream';
 import {Stream} from 'node:stream';
@@ -27,8 +28,7 @@ export async function unpackArchive(
     folderPath = path.resolve(process.cwd(), folderPath);
   }
   if (archivePath.endsWith('.zip')) {
-    const extractZip = await import('extract-zip');
-    await extractZip.default(archivePath, {dir: folderPath});
+    await extractZip(archivePath, folderPath);
   } else if (archivePath.endsWith('.tar.bz2')) {
     await extractTar(archivePath, folderPath, 'bzip2');
   } else if (archivePath.endsWith('.dmg')) {
@@ -105,7 +105,55 @@ function createTransformStream(
 export const internalConstantsForTesting = {
   xz: 'xz',
   bzip2: 'bzip2',
+  unzip: 'unzip',
+  powershell: 'powershell.exe',
 };
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error;
+}
+
+async function extractZip(zipPath: string, folderPath: string): Promise<void> {
+  const EXIT_CODE_SUCCESS = 0;
+  const WINDOWS_PLATFORM = 'win32';
+  const IS_WINDOWS = os.platform() === WINDOWS_PLATFORM;
+  const command = IS_WINDOWS
+    ? internalConstantsForTesting.powershell
+    : internalConstantsForTesting.unzip;
+
+  const args = IS_WINDOWS
+    ? [
+        '-NoProfile',
+        '-Command',
+        'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force',
+        zipPath,
+        folderPath,
+      ]
+    : ['-q', zipPath, '-d', folderPath];
+
+  const result = spawnSync(command, args, {
+    stdio: 'pipe',
+  });
+
+  if (result.error) {
+    if (isErrnoException(result.error) && result.error.code === 'ENOENT') {
+      throw new Error(
+        `\`${command}\` utility is required to unpack this archive`,
+        {
+          cause: result.error,
+        },
+      );
+    }
+
+    throw result.error;
+  }
+
+  if (result.status !== EXIT_CODE_SUCCESS) {
+    throw new Error(
+      `Failed to extract ${zipPath} to ${folderPath}: ${result.stderr.toString('utf8')}`,
+    );
+  }
+}
 
 /**
  * @internal
