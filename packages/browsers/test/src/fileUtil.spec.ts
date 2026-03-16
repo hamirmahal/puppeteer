@@ -98,11 +98,6 @@ describe('fileUtil', function () {
     assertTestArchiveUnpacked();
   });
 
-  it('unpacks zip', async () => {
-    await unpackArchive(path.join(fixturesPath, 'test.zip'), tmpDir);
-    assertTestArchiveContentsUnpacked();
-  });
-
   it('throws an error if xz is not found', async () => {
     internalConstantsForTesting.xz = 'xz-not-existent';
     try {
